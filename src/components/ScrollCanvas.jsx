@@ -7,43 +7,57 @@ const ScrollCanvas = ({ scrollProgress, frameCount }) => {
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(0);
 
-  // Preloading images
+  // Preloading images with Progressive Strategy
   useEffect(() => {
     let isCancelled = false;
+    const priorityCount = Math.min(30, frameCount); // Wait for first 30 frames only
     
     const loadImages = async () => {
       const loadedImages = new Array(frameCount);
-      let loadedCount = 0;
+      let priorityLoadedCount = 0;
+      let totalLoadedCount = 0;
       
-      const promises = [];
-      for (let i = 1; i <= frameCount; i++) {
+      // 1. Load priority frames first
+      const priorityPromises = [];
+      for (let i = 1; i <= priorityCount; i++) {
         const img = new Image();
         img.src = `/frames/frame_${i}.webp`;
-        
-        const promise = new Promise((resolve, reject) => {
+        const promise = new Promise((resolve) => {
           img.onload = () => {
             loadedImages[i - 1] = img;
-            loadedCount++;
+            priorityLoadedCount++;
+            totalLoadedCount++;
             if (!isCancelled) {
-              setLoadingProgress(Math.floor((loadedCount / frameCount) * 100));
+              setLoadingProgress(Math.floor((priorityLoadedCount / priorityCount) * 100));
             }
-            resolve(img);
+            resolve();
           };
-          img.onerror = reject;
+          img.onerror = resolve; // Continue even if one fails
         });
-        promises.push(promise);
+        priorityPromises.push(promise);
       }
       
-      try {
-        await Promise.all(promises);
-        if (!isCancelled) {
-          setImages(loadedImages);
-          // Small delay for the loader CSS transition to kick in nicely
-          setTimeout(() => setIsLoaded(true), 500); 
-        }
-      } catch (err) {
-        console.error("Failed to load frames.");
-        if (!isCancelled) setIsLoaded(true); // fall back
+      await Promise.all(priorityPromises);
+      
+      if (!isCancelled) {
+        setImages([...loadedImages]);
+        setTimeout(() => setIsLoaded(true), 300); // Unlock the site!
+      }
+
+      // 2. Load the rest in the background
+      for (let i = priorityCount + 1; i <= frameCount; i++) {
+        if (isCancelled) break;
+        const img = new Image();
+        img.src = `/frames/frame_${i}.webp`;
+        img.onload = () => {
+          loadedImages[i - 1] = img;
+          totalLoadedCount++;
+          // We don't update global state every time to avoid re-renders, 
+          // just update the array reference occasionally or rely on the draw function
+          if (totalLoadedCount % 10 === 0) {
+            setImages([...loadedImages]);
+          }
+        };
       }
     };
     
